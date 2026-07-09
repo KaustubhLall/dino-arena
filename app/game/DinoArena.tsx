@@ -2,17 +2,30 @@
 
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
+  AGENT_DEFINITIONS,
+  AGENT_DIFFICULTIES,
+  createAgent,
+  getAgentDefinition,
+  isAction,
+  isAgentId,
+  type AgentDefinition,
+  type AgentId,
+} from "./agents";
+import {
   ACTION,
   type Action,
   createMatch,
   formatSeed,
   nextCourseSeed,
+  observeLane,
   seedFromText,
   snapshotMatch,
   stepMatch,
   type MatchSnapshot,
 } from "./core";
 import { drawMatch } from "./renderer";
+
+const DEFAULT_AGENT_ID: AgentId = "ttc-pilot";
 
 type Inputs = {
   humanJump: boolean;
@@ -56,22 +69,49 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
   const matchRef = useRef(createMatch(initialSeed));
   const inputsRef = useRef<Inputs>({ humanJump: false, humanDuck: false, agentJump: false, agentDuck: false });
   const pausedRef = useRef(false);
+  const clockRef = useRef({ lastTime: 0, accumulator: 0 });
+  const [initialAgent] = useState(() => {
+    const definition = getAgentDefinition(DEFAULT_AGENT_ID);
+    const controller = createAgent(DEFAULT_AGENT_ID);
+    controller.reset(initialSeed);
+    return { definition, controller };
+  });
+  const agentRef = useRef(initialAgent.controller);
+  const agentDefinitionRef = useRef<AgentDefinition>(initialAgent.definition);
+  const [selectedAgentId, setSelectedAgentId] = useState<AgentId>(DEFAULT_AGENT_ID);
   const [paused, setPaused] = useState(false);
   const [seedInput, setSeedInput] = useState(formatSeed(initialSeed));
   const [hud, setHud] = useState(() => toHud(snapshotMatch(createMatch(initialSeed))));
+  const selectedAgent = getAgentDefinition(selectedAgentId);
 
   const redraw = useCallback((snapshot: MatchSnapshot) => {
-    if (canvasRef.current) drawMatch(canvasRef.current, snapshot);
+    if (!canvasRef.current) return;
+    const definition = agentDefinitionRef.current;
+    drawMatch(canvasRef.current, snapshot, {
+      agentName: definition.name,
+      agentDifficulty: definition.difficulty,
+      manualAgent: definition.manual,
+    });
   }, []);
 
   const resetMatch = useCallback((seed: number) => {
     matchRef.current = createMatch(seed);
+    agentRef.current.reset(seed);
     inputsRef.current = { humanJump: false, humanDuck: false, agentJump: false, agentDuck: false };
+    clockRef.current = { lastTime: performance.now(), accumulator: 0 };
     const snapshot = snapshotMatch(matchRef.current);
     setSeedInput(formatSeed(seed));
     setHud(toHud(snapshot));
     redraw(snapshot);
   }, [redraw]);
+
+  const chooseAgent = useCallback((id: AgentId) => {
+    const definition = getAgentDefinition(id);
+    agentDefinitionRef.current = definition;
+    agentRef.current = createAgent(id);
+    setSelectedAgentId(id);
+    resetMatch(matchRef.current.seed);
+  }, [resetMatch]);
 
   const togglePause = useCallback(() => {
     pausedRef.current = !pausedRef.current;
@@ -83,26 +123,34 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
 
   useEffect(() => {
     let frameId = 0;
-    let lastTime = performance.now();
-    let accumulator = 0;
     let lastHudTick = -1;
+    clockRef.current.lastTime = performance.now();
 
     const frame = (now: number) => {
-      const elapsed = Math.min((now - lastTime) / 1_000, 0.12);
-      lastTime = now;
+      const clock = clockRef.current;
+      const elapsed = Math.min((now - clock.lastTime) / 1_000, 0.12);
+      clock.lastTime = now;
 
       if (!pausedRef.current) {
-        accumulator += elapsed;
+        clock.accumulator += elapsed;
         let steps = 0;
-        while (accumulator >= 1 / 60 && steps < 8) {
+        while (clock.accumulator >= 1 / 60 && steps < 8) {
           const inputs = inputsRef.current;
-          const snapshot = stepMatch(matchRef.current, {
+          const match = matchRef.current;
+          const definition = agentDefinitionRef.current;
+          const proposedAgentAction = definition.manual || !match.agent.alive
+            ? laneAction(inputs.agentJump, inputs.agentDuck)
+            : agentRef.current.nextAction(observeLane(match, match.agent));
+          if (!isAction(proposedAgentAction)) {
+            throw new Error(`${definition.name} returned an invalid action.`);
+          }
+          const snapshot = stepMatch(match, {
             human: laneAction(inputs.humanJump, inputs.humanDuck),
-            agent: laneAction(inputs.agentJump, inputs.agentDuck),
+            agent: proposedAgentAction,
           });
           inputs.humanJump = false;
           inputs.agentJump = false;
-          accumulator -= 1 / 60;
+          clock.accumulator -= 1 / 60;
           steps += 1;
 
           if (snapshot.tick % 6 === 0 || snapshot.complete) {
@@ -127,15 +175,17 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement) return;
-      const controlledKeys = ["Space", "ArrowUp", "ArrowDown", "KeyW", "KeyS", "KeyR", "KeyN", "KeyP"];
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+      const manualOpponent = agentDefinitionRef.current.manual;
+      const controlledKeys = ["Space", "ArrowUp", "ArrowDown", "KeyR", "KeyN", "KeyP"];
+      if (manualOpponent) controlledKeys.push("KeyW", "KeyS");
       if (controlledKeys.includes(event.code)) event.preventDefault();
 
       const inputs = inputsRef.current;
       if ((event.code === "Space" || event.code === "ArrowUp") && !event.repeat) inputs.humanJump = true;
       if (event.code === "ArrowDown") inputs.humanDuck = true;
-      if (event.code === "KeyW" && !event.repeat) inputs.agentJump = true;
-      if (event.code === "KeyS") inputs.agentDuck = true;
+      if (manualOpponent && event.code === "KeyW" && !event.repeat) inputs.agentJump = true;
+      if (manualOpponent && event.code === "KeyS") inputs.agentDuck = true;
       if (event.code === "KeyR" && !event.repeat) restartSameCourse();
       if (event.code === "KeyN" && !event.repeat) chooseNewCourse();
       if (event.code === "KeyP" && !event.repeat) togglePause();
@@ -163,7 +213,7 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
       ? "Draw"
       : hud.winner === "human"
         ? "You won"
-        : "Agent lane won";
+        : "Opponent won";
 
   return (
     <main className="arena-page">
@@ -172,7 +222,7 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
           <p className="eyebrow">Deterministic runner lab</p>
           <h1 className="arena-title">Dino <span>Arena</span></h1>
         </div>
-        <p className="tagline">One shared obstacle tape. Two independent runners. Human play now; a clean controller seam for future agent work.</p>
+        <p className="tagline">One shared obstacle tape. Pick a local algorithmic opponent, then race the exact same course side by side.</p>
       </header>
 
       <section className="arena-shell" aria-label="Dino Arena game">
@@ -189,6 +239,25 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
             />
             <button className="button" type="submit">Load</button>
           </form>
+          <label className="agent-picker" htmlFor="opponent-select">
+            <span className="micro-label">Opponent</span>
+            <select
+              className="agent-select"
+              id="opponent-select"
+              value={selectedAgentId}
+              onChange={(event) => {
+                if (isAgentId(event.target.value)) chooseAgent(event.target.value);
+              }}
+            >
+              {AGENT_DIFFICULTIES.map((difficulty) => (
+                <optgroup key={difficulty} label={difficulty}>
+                  {AGENT_DEFINITIONS.filter((agent) => agent.difficulty === difficulty).map((agent) => (
+                    <option key={agent.id} value={agent.id}>{agent.name} — {agent.algorithm}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
           <button className="button" type="button" onClick={restartSameCourse}>Restart <span aria-hidden="true">R</span></button>
           <button className="button" type="button" onClick={chooseNewCourse}>New course <span aria-hidden="true">N</span></button>
           <button className="button primary" type="button" onClick={togglePause}>{paused ? "Resume" : "Pause"} <span aria-hidden="true">P</span></button>
@@ -198,32 +267,66 @@ export function DinoArena({ initialSeed }: Readonly<{ initialSeed: number }>) {
           <canvas
             ref={canvasRef}
             className="arena-canvas"
-            aria-label="Two runner lanes: human-controlled on the left, agent-ready on the right"
+            aria-label="Two runner lanes: human-controlled on the left and the selected deterministic opponent on the right"
           />
         </div>
 
         <div className="below-game">
           <section className="info-panel" aria-labelledby="controls-heading">
             <p className="micro-label">Play controls</p>
-            <h2 id="controls-heading">Race both lanes today.</h2>
-            <p><span className="key">Space</span> / <span className="key">↑</span> jump and <span className="key">↓</span> duck in the human lane. The agent lane is deliberately manual for now: <span className="key">W</span> jumps and <span className="key">S</span> ducks. That makes the side-by-side race visible without quietly shipping an AI.</p>
+            <h2 id="controls-heading">Race {selectedAgent.name}.</h2>
+            <p><span className="key">Space</span> / <span className="key">↑</span> jump and <span className="key">↓</span> duck in your lane. Low birds now require a duck; cacti require a jump; high birds are safe while standing. Select <strong>Manual Sparring</strong> to control the opponent with <span className="key">W</span> and <span className="key">S</span>.</p>
             <p className="status-line">Seed <strong>{hud.seed}</strong> · tick <strong>{hud.tick}</strong> · {paused ? "paused" : resultText}</p>
           </section>
 
-          <section className="info-panel" aria-labelledby="contract-heading">
-            <p className="micro-label">Future agent contract</p>
-            <h2 id="contract-heading">Ready for a controller, empty by design.</h2>
-            <p className="agent-status">Human <strong>{hud.humanAlive ? `live / ${hud.humanScore}` : `out / ${hud.humanScore}`}</strong> · agent slot <strong>{hud.agentAlive ? `live / ${hud.agentScore}` : `out / ${hud.agentScore}`}</strong></p>
-            <div className="contract-grid" aria-label="Training interface summary">
-              <div><span>Reset</span><b>seeded</b></div>
-              <div><span>Step</span><b>60 Hz</b></div>
-              <div><span>Actions</span><b>3 discrete</b></div>
+          <section className="info-panel" aria-labelledby="opponent-heading">
+            <p className="micro-label">Selected opponent</p>
+            <h2 id="opponent-heading"><span className={`difficulty-badge difficulty-${selectedAgent.difficulty.toLowerCase()}`}>{selectedAgent.difficulty}</span> {selectedAgent.name}</h2>
+            <p className="agent-status"><strong>{selectedAgent.algorithm}</strong> · sensor scope: <strong>{selectedAgent.sensorScope}</strong></p>
+            <p>{selectedAgent.description}</p>
+            <div className="contract-grid" aria-label="Opponent status">
+              <div><span>You</span><b>{hud.humanAlive ? `live / ${hud.humanScore}` : `out / ${hud.humanScore}`}</b></div>
+              <div><span>Opponent</span><b>{hud.agentAlive ? `live / ${hud.agentScore}` : `out / ${hud.agentScore}`}</b></div>
+              <div><span>Course</span><b>{hud.complete ? "complete" : "live"}</b></div>
             </div>
           </section>
         </div>
+
+        <section className="agent-roster" aria-labelledby="roster-heading">
+          <div className="roster-heading">
+            <div>
+              <p className="micro-label">Opponent roster</p>
+              <h2 id="roster-heading">Algorithms grouped by difficulty</h2>
+            </div>
+            <p>Changing an opponent restarts the same seed for a fair comparison.</p>
+          </div>
+          <div className="difficulty-groups">
+            {AGENT_DIFFICULTIES.map((difficulty) => {
+              const group = AGENT_DEFINITIONS.filter((agent) => agent.difficulty === difficulty);
+              return (
+                <section className="difficulty-group" key={difficulty} aria-label={`${difficulty} opponents`}>
+                  <p className="micro-label">{difficulty}</p>
+                  {group.map((agent) => (
+                    <button
+                      className={`agent-card${agent.id === selectedAgentId ? " selected" : ""}`}
+                      key={agent.id}
+                      type="button"
+                      aria-pressed={agent.id === selectedAgentId}
+                      onClick={() => chooseAgent(agent.id)}
+                    >
+                      <span>{agent.name}</span>
+                      <b>{agent.algorithm}</b>
+                      <small>{agent.sensorScope}</small>
+                    </button>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+        </section>
       </section>
 
-      <p className="footer-note">The game simulation is independent from rendering and browser timing. A future controller can consume deterministic observations and submit one of three actions per tick; this build intentionally includes no AI, trainer, or policy.</p>
+      <p className="footer-note">Every opponent is a local deterministic algorithm—no remote model, training loop, or hidden randomness. The shared seeded tape and fixed 60 Hz simulation make each matchup reproducible.</p>
     </main>
   );
 }

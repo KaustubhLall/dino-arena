@@ -11,6 +11,12 @@ type Palette = {
   faint: string;
 };
 
+export interface MatchPresentation {
+  readonly agentName: string;
+  readonly agentDifficulty: string;
+  readonly manualAgent: boolean;
+}
+
 const HUMAN: Palette = {
   sky: "#202c1f",
   skyBottom: "#49602d",
@@ -181,7 +187,7 @@ function drawLane(
   }
 }
 
-export function drawMatch(canvas: HTMLCanvasElement, snapshot: MatchSnapshot): void {
+export function drawMatch(canvas: HTMLCanvasElement, snapshot: MatchSnapshot, presentation: MatchPresentation): void {
   const context = canvas.getContext("2d");
   if (!context) return;
 
@@ -209,7 +215,18 @@ export function drawMatch(canvas: HTMLCanvasElement, snapshot: MatchSnapshot): v
   const y = Math.round((cssHeight - laneHeight) / 2);
 
   drawLane(context, snapshot, snapshot.human, "You / keyboard", "human", pad, y, laneWidth, laneHeight, HUMAN);
-  drawLane(context, snapshot, snapshot.agent, "Agent / manual slot", "agent", pad + laneWidth + gap, y, laneWidth, laneHeight, AGENT);
+  drawLane(
+    context,
+    snapshot,
+    snapshot.agent,
+    presentation.manualAgent ? "Opponent / manual" : presentation.agentName,
+    presentation.agentDifficulty,
+    pad + laneWidth + gap,
+    y,
+    laneWidth,
+    laneHeight,
+    AGENT,
+  );
 
   if (snapshot.complete) {
     const result = snapshot.winner === "tie" ? "DRAW" : snapshot.winner === "human" ? "YOU WIN" : "AGENT WINS";

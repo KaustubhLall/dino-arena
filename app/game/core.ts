@@ -22,6 +22,12 @@ export const WORLD = {
   jumpVelocity: -715,
 } as const;
 
+export const COURSE_RULES = {
+  eventCount: 96,
+  minimumGap: 390,
+  maximumGap: 560,
+} as const;
+
 export interface CourseEvent {
   readonly id: number;
   readonly kind: ObstacleKind;
@@ -57,6 +63,7 @@ export interface MatchState {
   tick: number;
   scroll: number;
   speed: number;
+  finished: boolean;
   readonly course: readonly CourseEvent[];
   human: LaneState;
   agent: LaneState;
@@ -67,6 +74,7 @@ export interface MatchSnapshot {
   readonly tick: number;
   readonly scroll: number;
   readonly speed: number;
+  readonly finished: boolean;
   readonly course: readonly CourseEvent[];
   readonly human: LaneSnapshot;
   readonly agent: LaneSnapshot;
@@ -80,6 +88,26 @@ export interface Observation {
   readonly values: readonly number[];
 }
 
+export const OBSERVATION_LAYOUT = {
+  runnerY: 0,
+  runnerVelocity: 1,
+  grounded: 2,
+  ducking: 3,
+  speed: 4,
+  firstObstacle: 5,
+  obstacleStride: 6,
+  obstacleCount: 3,
+} as const;
+
+export interface VisibleObstacle {
+  readonly kind: ObstacleKind;
+  /** Horizontal pixels from the runner's left edge to the obstacle's left edge. */
+  readonly distance: number;
+  readonly width: number;
+  readonly height: number;
+  readonly bottom: number;
+}
+
 export interface Transition {
   readonly observation: Observation;
   readonly reward: number;
@@ -89,12 +117,13 @@ export interface Transition {
     readonly tick: number;
     readonly score: number;
     readonly collision?: ObstacleKind;
+    readonly endedBy?: "collision" | "course-cleared";
   };
 }
 
 /**
- * The only future-agent contract in this project. No implementation, policy,
- * model, heuristic, network call, or training loop is shipped here.
+ * A narrow policy contract for local opponents and future external controllers.
+ * The deterministic simulator remains independent from every implementation.
  */
 export interface AgentActionSource {
   reset(seed: number): void;
@@ -153,7 +182,8 @@ function obstacleSpec(kind: ObstacleKind): Omit<CourseEvent, "id" | "worldX" | "
     case "cactus-large":
       return { width: 24, height: 47, bottom: WORLD.groundY };
     case "bird-low":
-      return { width: 31, height: 18, bottom: 183 };
+      // Touching the duck hitbox's top edge is safe; standing collides.
+      return { width: 31, height: 18, bottom: 177 };
     case "bird-high":
       return { width: 31, height: 18, bottom: 153 };
   }
@@ -169,7 +199,7 @@ function pickObstacle(rng: SeededRng, distance: number): ObstacleKind {
  * A course is immutable and shared by both lanes. It is generated once from a
  * seed, so a fallen runner never changes the other runner's obstacle timeline.
  */
-export function createCourse(seed: number, eventCount = 96): readonly CourseEvent[] {
+export function createCourse(seed: number, eventCount = COURSE_RULES.eventCount): readonly CourseEvent[] {
   const rng = new SeededRng(seed);
   const course: CourseEvent[] = [];
   let worldX = 510 + rng.int(0, 90);
@@ -178,8 +208,10 @@ export function createCourse(seed: number, eventCount = 96): readonly CourseEven
     const kind = pickObstacle(rng, worldX);
     const spec = obstacleSpec(kind);
     course.push({ id: index, kind, worldX, ...spec });
-    const pacing = Math.min(index * 2.2, 105);
-    worldX += rng.int(265, 430) - pacing;
+    // At maximum pace, a full jump covers about 354 pixels. Keeping a recovery
+    // gap above that makes every tape human-playable and lets opponent quality,
+    // rather than impossible obstacle clusters, determine difficulty.
+    worldX += rng.int(COURSE_RULES.minimumGap, COURSE_RULES.maximumGap);
   }
 
   return course;
@@ -203,6 +235,7 @@ export function createMatch(seed: number): MatchState {
     tick: 0,
     scroll: 0,
     speed: 278,
+    finished: false,
     course: createCourse(normalizedSeed),
     human: createLane(),
     agent: createLane(),
@@ -211,6 +244,11 @@ export function createMatch(seed: number): MatchState {
 
 export function speedAtTick(tick: number): number {
   return Math.min(278 + tick * 0.095, 472);
+}
+
+export function courseFinishScroll(course: readonly CourseEvent[]): number {
+  const lastObstacle = course[course.length - 1];
+  return lastObstacle ? lastObstacle.worldX + lastObstacle.width - WORLD.runnerX + 2 : 0;
 }
 
 export function hitboxForLane(lane: Pick<LaneState, "y" | "ducking">): Rect {
@@ -286,7 +324,7 @@ function copyLane(lane: LaneState): LaneSnapshot {
 export function snapshotMatch(match: MatchState): MatchSnapshot {
   const human = copyLane(match.human);
   const agent = copyLane(match.agent);
-  const complete = !human.alive && !agent.alive;
+  const complete = match.finished || (!human.alive && !agent.alive);
   const winner = complete
     ? human.score === agent.score
       ? "tie"
@@ -300,6 +338,7 @@ export function snapshotMatch(match: MatchState): MatchSnapshot {
     tick: match.tick,
     scroll: match.scroll,
     speed: match.speed,
+    finished: match.finished,
     course: match.course,
     human,
     agent,
@@ -313,7 +352,7 @@ export function stepMatch(
   match: MatchState,
   actions: Readonly<{ human: Action; agent: Action }>,
 ): MatchSnapshot {
-  if (match.human.alive || match.agent.alive) {
+  if (!match.finished && (match.human.alive || match.agent.alive)) {
     match.tick += 1;
     match.speed = speedAtTick(match.tick);
     match.scroll += match.speed * TICK_SECONDS;
@@ -323,6 +362,10 @@ export function stepMatch(
     checkLaneCollision(match.agent, match.course, match.scroll);
     updateLaneScore(match.human, match.scroll);
     updateLaneScore(match.agent, match.scroll);
+
+    if (match.scroll >= courseFinishScroll(match.course)) {
+      match.finished = true;
+    }
   }
 
   return snapshotMatch(match);
@@ -337,6 +380,35 @@ function typeValue(kind: ObstacleKind): number {
   }
 }
 
+function kindFromValue(value: number): ObstacleKind | undefined {
+  if (value === 0.25) return "cactus-small";
+  if (value === 0.5) return "cactus-large";
+  if (value === 0.75) return "bird-low";
+  if (value === 1) return "bird-high";
+  return undefined;
+}
+
+export function visibleObstacles(observation: Observation): readonly VisibleObstacle[] {
+  const obstacles: VisibleObstacle[] = [];
+  const { values } = observation;
+
+  for (let index = 0; index < OBSERVATION_LAYOUT.obstacleCount; index += 1) {
+    const offset = OBSERVATION_LAYOUT.firstObstacle + index * OBSERVATION_LAYOUT.obstacleStride;
+    if (values[offset] !== 1) continue;
+    const kind = kindFromValue(values[offset + 1]);
+    if (!kind) continue;
+    obstacles.push({
+      kind,
+      distance: values[offset + 2] * WORLD.viewportWidth,
+      width: values[offset + 3] * 36,
+      height: values[offset + 4] * 54,
+      bottom: values[offset + 5] * WORLD.groundY,
+    });
+  }
+
+  return obstacles;
+}
+
 export function observeLane(match: MatchState, lane: LaneState): Observation {
   const values: number[] = [
     lane.y / WORLD.groundY,
@@ -349,7 +421,7 @@ export function observeLane(match: MatchState, lane: LaneState): Observation {
     .filter((event) => event.worldX - match.scroll + event.width >= WORLD.runnerX)
     .slice(0, 3);
 
-  for (let index = 0; index < 3; index += 1) {
+  for (let index = 0; index < OBSERVATION_LAYOUT.obstacleCount; index += 1) {
     const event = nearest[index];
     if (!event) {
       values.push(0, 0, 0, 0, 0, 0);
@@ -391,8 +463,7 @@ export function serializeMatch(match: MatchState): Uint32Array {
 }
 
 /**
- * A compact, headless-friendly single-runner adapter for a future trainer.
- * It deliberately has no controller or learning behavior.
+ * A compact, headless-friendly single-runner adapter for training or evaluation.
  */
 export class DinoEnvironment {
   private match: MatchState;
@@ -407,17 +478,23 @@ export class DinoEnvironment {
   }
 
   step(action: Action): Transition {
-    stepMatch(this.match, { human: action, agent: ACTION.none });
+    const snapshot = stepMatch(this.match, { human: action, agent: ACTION.none });
     const observation = observeLane(this.match, this.match.human);
+    const endedBy = !this.match.human.alive
+      ? "collision"
+      : snapshot.finished
+        ? "course-cleared"
+        : undefined;
     return {
       observation,
       reward: this.match.human.alive ? 1 : -100,
-      terminated: !this.match.human.alive,
+      terminated: endedBy !== undefined,
       truncated: false,
       info: {
         tick: this.match.tick,
         score: this.match.human.score,
         collision: this.match.human.collision,
+        endedBy,
       },
     };
   }

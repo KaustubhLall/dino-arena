@@ -9,9 +9,10 @@
     "dev": "vinext dev",
     "build": "vinext build",
     "start": "vinext start",
-    "test": "node --experimental-strip-types --test tests/core.test.ts",
+    "test": "node --experimental-strip-types --test tests/core.test.ts tests/agents.test.ts",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "check": "npm run lint && npm run test"
+    "check": "npm run lint && npm run test",
+    "bench:agents": "node --experimental-strip-types scripts/benchmark-agents.ts"
   },
   "dependencies": {
     "next": "16.2.6",

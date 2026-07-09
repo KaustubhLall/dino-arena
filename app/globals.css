@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #eef7f2;
+  --muted: #9cadad;
+  --surface: #111817;
+  --line: rgba(227, 245, 235, 0.13);
+  --lime: #d8ff3e;
+  --cyan: #53e8ff;
+  --canvas: #0b0e0d;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--canvas); }
+
+body {
+  min-width: 320px;
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 20% 0%, rgba(216, 255, 62, 0.08), transparent 25rem),
+    radial-gradient(circle at 87% 17%, rgba(83, 232, 255, 0.07), transparent 24rem),
+    var(--canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+button, input { font: inherit; }
+button { cursor: pointer; }
+
+.arena-page { width: min(1280px, calc(100% - 32px)); margin: 0 auto; padding: 42px 0 52px; }
+.arena-header { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+.eyebrow, .micro-label { margin: 0; color: var(--lime); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; }
+.arena-title { margin: 7px 0 0; font-family: Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif; font-size: clamp(3rem, 9vw, 7.3rem); font-weight: 900; letter-spacing: -0.065em; line-height: 0.78; text-transform: uppercase; }
+.arena-title span { color: var(--cyan); }
+.tagline { max-width: 350px; margin: 0 0 3px; color: var(--muted); font-size: 0.84rem; line-height: 1.55; text-align: right; }
+.arena-shell { overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: rgba(17, 24, 23, 0.9); box-shadow: 0 24px 75px rgba(0, 0, 0, 0.35); }
+.control-strip { display: flex; align-items: center; gap: 10px; padding: 13px; border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); }
+.seed-form { display: flex; align-items: center; gap: 8px; margin-right: auto; }
+.seed-input { width: 112px; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; outline: none; color: var(--ink); background: #0b100f; font-size: 0.78rem; }
+.seed-input:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(83, 232, 255, 0.11); }
+.button { border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; color: var(--ink); background: #1c2825; font-size: 0.73rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; transition: transform 120ms ease, border-color 120ms ease, background 120ms ease; }
+.button:hover { transform: translateY(-1px); border-color: rgba(216, 255, 62, 0.7); background: #27332e; }
+.button:focus-visible { outline: 3px solid rgba(83, 232, 255, 0.55); outline-offset: 2px; }
+.button.primary { border-color: rgba(216, 255, 62, 0.78); color: #192000; background: var(--lime); }
+.button.primary:hover { background: #e5ff69; }
+.canvas-wrap { position: relative; padding: 12px; }
+.arena-canvas { display: block; width: 100%; min-height: 160px; aspect-ratio: 3.35 / 1; border-radius: 10px; background: #101716; image-rendering: pixelated; }
+.below-game { display: grid; grid-template-columns: 1.35fr 1fr; gap: 1px; border-top: 1px solid var(--line); background: var(--line); }
+.info-panel { min-height: 132px; padding: 18px; background: var(--surface); }
+.info-panel h2 { margin: 8px 0 7px; font-size: 0.94rem; letter-spacing: -0.02em; }
+.info-panel p { margin: 0; color: var(--muted); font-size: 0.77rem; line-height: 1.55; }
+.key { display: inline-block; border: 1px solid rgba(238, 247, 242, 0.25); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--ink); font-size: 0.69rem; }
+.status-line { margin-top: 14px !important; color: var(--ink) !important; }
+.status-line strong { color: var(--lime); }
+.agent-status strong { color: var(--cyan); }
+.contract-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 12px; }
+.contract-grid div { border-left: 2px solid var(--cyan); padding-left: 8px; }
+.contract-grid span { display: block; color: var(--muted); font-size: 0.61rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.contract-grid b { display: block; margin-top: 2px; color: var(--ink); font-size: 0.76rem; }
+.footer-note { margin: 18px 2px 0; color: #65746f; font-size: 0.68rem; line-height: 1.55; }
+
+@media (max-width: 760px) {
+  .arena-page { width: min(100% - 20px, 1280px); padding-top: 24px; }
+  .arena-header { align-items: start; flex-direction: column; gap: 14px; }
+  .tagline { max-width: 39rem; text-align: left; }
+  .control-strip { flex-wrap: wrap; }
+  .seed-form { width: 100%; margin-right: 0; }
+  .seed-input { flex: 1; }
+  .button { flex: 1; min-width: 90px; }
+  .seed-form .button { flex: 0 0 auto; }
+  .canvas-wrap { padding: 7px; }
+  .below-game { grid-template-columns: 1fr; }
+}
